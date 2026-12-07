@@ -1,0 +1,9 @@
+{
+  "servers": {
+    "rustudio": {
+      "type": "stdio",
+      "command": "rustudio",
+      "args": ["mcp"]
+    }
+  }
+}
