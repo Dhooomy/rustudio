@@ -3746,6 +3746,15 @@ impl ViewportPipelines {
             let mut map = self.plain_spec.lock().unwrap_or_else(|e| e.into_inner());
             match map.get(&mask) {
                 Some(p) => p.clone(),
+                // Single-context backend (OpenGL): compile inline, once per
+                // mask, instead of contending on the GL context from a worker.
+                None if crate::gpu_caps::single_context_backend(device) => {
+                    let _b = rustudio_core::bench::scope("plain_spec_pipeline");
+                    let src = (std::sync::Arc::new(spec_source(&self.plain_src.0, false, false, Some(mask))), self.plain_src.1.clone(), self.plain_src.2.clone());
+                    let pipes = [Some(wgpu::Face::Back), None].map(|cull| opaque_part_pipeline(device, &src, cull));
+                    map.insert(mask, Some(pipes.clone()));
+                    Some(pipes)
+                }
                 None => {
                     map.insert(mask, None);
                     let (device, src, cache) = (device.clone(), self.plain_src.clone(), self.plain_spec.clone());
