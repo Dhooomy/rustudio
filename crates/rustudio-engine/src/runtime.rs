@@ -122,6 +122,9 @@ pub enum Xfer {
 pub enum RemoteKind {
     /// FireServer (→ OnServerEvent) or FireClient/FireAllClients (→ OnClientEvent).
     Event,
+    /// UnreliableRemoteEvent FireServer / FireClient / FireAllClients (obeys
+    /// simulated latency but never stalls behind reliable replication backlog).
+    UnreliableEvent,
     /// InvokeServer with a reply id.
     Invoke(u64),
     /// The server's answer to an invoke: (id, ok).
@@ -199,6 +202,8 @@ pub struct World {
     /// animations) but not waits (Studio 0.746 at 4 fps: delay(1) fired at
     /// time() +0.27). Play sets it; off for fixed-step (deterministic) runs.
     pub realtime: bool,
+    /// Simulated one-way network latency in seconds (Player:GetNetworkPing()).
+    pub network_ping: f64,
     /// Signal fires waiting to be dispatched: (instance, event, args, last
     /// connection id at fire time, deferred re-entrancy depth). Handlers
     /// connected later don't get it.
@@ -945,6 +950,7 @@ impl World {
             outbox: Vec::new(),
             time: 0.0,
             realtime: false,
+            network_ping: 0.0,
             events: Vec::new(),
             now: Vec::new(),
             defer_depth: 0,
@@ -6790,10 +6796,15 @@ fn call_method_routed(
             let payload: Vec<Xfer> = args.iter().skip(1).map(|v| export(v, 0)).collect();
             let mut w = world(lua)?;
             if w.has_peer {
+                let kind = if w.d().class_of(this).is_some_and(|k| k == "UnreliableRemoteEvent") {
+                    RemoteKind::UnreliableEvent
+                } else {
+                    RemoteKind::Event
+                };
                 w.outbox.push(RemoteMsg {
                     inst: this,
                     target: None,
-                    kind: RemoteKind::Event,
+                    kind,
                     args: payload,
                 });
             }
@@ -6832,10 +6843,15 @@ fn call_method_routed(
                 true
             };
             if w.has_peer && has_recipient {
+                let kind = if w.d().class_of(this).is_some_and(|k| k == "UnreliableRemoteEvent") {
+                    RemoteKind::UnreliableEvent
+                } else {
+                    RemoteKind::Event
+                };
                 w.outbox.push(RemoteMsg {
                     inst: this,
                     target,
-                    kind: RemoteKind::Event,
+                    kind,
                     args: payload,
                 });
             }

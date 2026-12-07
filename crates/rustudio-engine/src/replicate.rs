@@ -103,9 +103,20 @@ pub struct RepMap {
     /// `update_streaming` steps from re-enqueuing tens of thousands of
     /// duplicate `RepOp::Parent` ops while the backlog drains).
     queued_arrivals: rustc_hash::FxHashSet<Ref>,
-    /// Server → client remote calls waiting for the replication sent
-    /// before them (Roblox keeps remotes and replication in one order).
-    held: VecDeque<(u64, RemoteMsg)>,
+    /// Server → client reliable remote calls waiting for the replication sent
+    /// before them (and any simulated server→client lag).
+    held: VecDeque<(u64, f64, RemoteMsg)>,
+    /// Server → client unreliable remote calls held only by simulated lag
+    /// (UnreliableRemoteEvent never stalls behind reliable replication backlog).
+    unreliable_s2c_held: VecDeque<(f64, RemoteMsg)>,
+    /// Client → server remote calls held by simulated client→server lag.
+    c2s_held: VecDeque<(f64, RemoteMsg)>,
+    /// Accumulated Play simulation time (seconds), advanced by `begin_frame`.
+    sim_time: f64,
+    /// Simulated server → client one-way latency (seconds).
+    s2c_lag_s: f64,
+    /// Simulated client → server one-way latency (seconds).
+    c2s_lag_s: f64,
     /// Client Ref properties whose server target hasn't reached the client
     /// yet: server target -> (client instance, property).
     pending_refs: rustc_hash::FxHashMap<Ref, Vec<(Ref, String)>>,
@@ -147,6 +158,8 @@ struct Pending {
     /// The op this came from (an attach carries its op's number).
     seq: u64,
     at: Instant,
+    /// Earliest `RepMap::sim_time` at which this op may be applied (0.0 when no lag).
+    deliver_at: f64,
     kind: PendingKind,
 }
 
@@ -327,11 +340,38 @@ impl RepMap {
         }
     }
 
+    /// Sets symmetric simulated one-way network latency in seconds (RTT / 2).
+    pub fn set_one_way_lag(&mut self, secs: f64) {
+        self.set_network_lag(secs, secs);
+    }
+
+    /// Sets asymmetric simulated one-way network latency in seconds:
+    /// `s2c_secs` (server → client) and `c2s_secs` (client → server).
+    pub fn set_network_lag(&mut self, s2c_secs: f64, c2s_secs: f64) {
+        self.s2c_lag_s = if s2c_secs.is_finite() && s2c_secs > 0.0 { s2c_secs } else { 0.0 };
+        self.c2s_lag_s = if c2s_secs.is_finite() && c2s_secs > 0.0 { c2s_secs } else { 0.0 };
+    }
+
+    pub fn s2c_lag(&self) -> f64 {
+        self.s2c_lag_s
+    }
+
+    pub fn c2s_lag(&self) -> f64 {
+        self.c2s_lag_s
+    }
+
+    pub fn one_way_lag(&self) -> f64 {
+        (self.s2c_lag_s + self.c2s_lag_s) * 0.5
+    }
+
     /// Starts a frame's replication budget (`dt`: the frame's length). The
     /// last frame's step ends here, with what it left waiting; this frame's
     /// starts at its first apply with something queued, as Roblox steps on
     /// the packets already received.
     pub fn begin_frame(&mut self, dt: f64) {
+        if dt.is_finite() && dt > 0.0 {
+            self.sim_time += dt;
+        }
         if self.frame_allowance.take().is_some() {
             self.budget.finish(self.frame_used, !self.queue.is_empty());
         }
@@ -381,26 +421,72 @@ impl RepMap {
                 }
             }
             self.seq += 1;
-            self.queue.push_back(Pending { seq: self.seq, at: now, kind: PendingKind::Op(op) });
+            let deliver_at = if self.s2c_lag_s > 0.0 {
+                self.sim_time + self.s2c_lag_s
+            } else {
+                0.0
+            };
+            self.queue.push_back(Pending { seq: self.seq, at: now, deliver_at, kind: PendingKind::Op(op) });
         }
     }
 
-    /// The server → client remote calls that may go now: each waits until
-    /// the replication sent before it has been applied.
-    pub fn gate_remotes(&mut self, msgs: Vec<RemoteMsg>) -> Vec<RemoteMsg> {
-        if self.queue.is_empty() && self.held.is_empty() {
+    /// The client → server remote calls that may cross now (delayed by
+    /// `c2s_lag_s` when simulated network latency is enabled).
+    pub fn gate_client_remotes(&mut self, msgs: Vec<RemoteMsg>) -> Vec<RemoteMsg> {
+        if self.c2s_lag_s <= 0.0 && self.c2s_held.is_empty() {
             return msgs;
         }
+        let deliver_at = self.sim_time + self.c2s_lag_s;
         for m in msgs {
-            self.held.push_back((self.seq, m));
+            self.c2s_held.push_back((deliver_at, m));
+        }
+        let mut out = Vec::new();
+        while let Some((at, _)) = self.c2s_held.front() {
+            if *at > self.sim_time + 1e-9 {
+                break;
+            }
+            out.push(self.c2s_held.pop_front().unwrap().1);
+        }
+        out
+    }
+
+    /// The server → client remote calls that may go now: reliable calls wait
+    /// until the replication sent before them has been applied (and any
+    /// simulated `s2c_lag_s`); `UnreliableRemoteEvent` calls obey `s2c_lag_s`
+    /// without stalling behind reliable replication backlog.
+    pub fn gate_remotes(&mut self, msgs: Vec<RemoteMsg>) -> Vec<RemoteMsg> {
+        if self.s2c_lag_s <= 0.0
+            && self.queue.is_empty()
+            && self.held.is_empty()
+            && self.unreliable_s2c_held.is_empty()
+        {
+            return msgs;
+        }
+        let deliver_at = if self.s2c_lag_s > 0.0 {
+            self.sim_time + self.s2c_lag_s
+        } else {
+            0.0
+        };
+        for m in msgs {
+            if matches!(m.kind, crate::runtime::RemoteKind::UnreliableEvent) {
+                self.unreliable_s2c_held.push_back((deliver_at, m));
+            } else {
+                self.held.push_back((self.seq, deliver_at, m));
+            }
         }
         let first_waiting = self.queue.front().map(|p| p.seq);
         let mut out = Vec::new();
-        while let Some((seq, _)) = self.held.front() {
-            if first_waiting.is_some_and(|w| w <= *seq) {
+        while let Some((at, _)) = self.unreliable_s2c_held.front() {
+            if *at > self.sim_time + 1e-9 {
                 break;
             }
-            out.push(self.held.pop_front().unwrap().1);
+            out.push(self.unreliable_s2c_held.pop_front().unwrap().1);
+        }
+        while let Some((seq, at, _)) = self.held.front() {
+            if first_waiting.is_some_and(|w| w <= *seq) || *at > self.sim_time + 1e-9 {
+                break;
+            }
+            out.push(self.held.pop_front().unwrap().2);
         }
         out
     }
@@ -830,7 +916,7 @@ pub fn finish_streaming(server: &Document, client: &Runtime, map: &mut RepMap) {
 /// instances created.
 pub fn apply(server: &Document, client: &Runtime, map: &mut RepMap, ops: Vec<RepOp>) -> Vec<Ref> {
     map.enqueue(ops);
-    drain(server, client, map, false)
+    drain(server, client, map, false, false)
 }
 
 /// Applies `ops` immediately ahead of any buffered streaming backlog, then
@@ -860,10 +946,11 @@ pub fn apply_immediate_with_deferred(
 pub fn apply_budgeted(server: &Document, client: &Runtime, map: &mut RepMap, ops: Vec<RepOp>) -> Vec<Ref> {
     map.enqueue(ops);
     let realtime = client.world_mut().is_some_and(|w| w.realtime);
-    drain(server, client, map, realtime && map.budgeting)
+    let respect_lag = map.s2c_lag_s > 0.0;
+    drain(server, client, map, realtime && map.budgeting, respect_lag)
 }
 
-fn drain(server: &Document, client: &Runtime, map: &mut RepMap, budgeted: bool) -> Vec<Ref> {
+fn drain(server: &Document, client: &Runtime, map: &mut RepMap, budgeted: bool, respect_lag: bool) -> Vec<Ref> {
     let mut created = Vec::new();
     if map.queue.is_empty() {
         return created;
@@ -888,6 +975,9 @@ fn drain(server: &Document, client: &Runtime, map: &mut RepMap, budgeted: bool) 
     let mut seen_props = rustc_hash::FxHashSet::default();
     let cframe = ustr("CFrame");
     while let Some(p) = map.queue.front() {
+        if respect_lag && p.deliver_at > map.sim_time + 1e-9 {
+            break;
+        }
         if over(map) {
             break;
         }
@@ -905,9 +995,12 @@ fn drain(server: &Document, client: &Runtime, map: &mut RepMap, budgeted: bool) 
             // were most of a moved part's cost.)
             let mut net_bytes = 0u64;
             for _ in 0..MOVE_BATCH {
-                let Some(Pending { kind: PendingKind::Op(RepOp::Moved(r)), .. }) = map.queue.front() else {
+                let Some(Pending { deliver_at, kind: PendingKind::Op(RepOp::Moved(r)), .. }) = map.queue.front() else {
                     break;
                 };
+                if respect_lag && *deliver_at > map.sim_time + 1e-9 {
+                    break;
+                }
                 let r = *r;
                 map.queue.pop_front();
                 map.frame_items += 1;
@@ -1085,7 +1178,7 @@ fn arrive(
     });
     if let Some(c) = own {
         map.link(r, c);
-        map.queue.push_front(Pending { seq, at: Instant::now(), kind: PendingKind::Attach { s: r, next: 0 } });
+        map.queue.push_front(Pending { seq, at: Instant::now(), deliver_at: 0.0, kind: PendingKind::Attach { s: r, next: 0 } });
         return true;
     }
     let atomic = map.streaming.as_ref().is_some_and(|state| state.atomic(r));
@@ -1156,7 +1249,7 @@ fn arrive(
         }
     }
     if big {
-        map.queue.push_front(Pending { seq, at: Instant::now(), kind: PendingKind::Attach { s: r, next: 0 } });
+        map.queue.push_front(Pending { seq, at: Instant::now(), deliver_at: 0.0, kind: PendingKind::Attach { s: r, next: 0 } });
     }
     true
 }
@@ -1281,7 +1374,7 @@ fn stitch_arrive(server: &Document, client: &Runtime, map: &mut RepMap, r: Ref, 
         w.predicted.client_made.remove(&c);
     }
     if !inst.children().is_empty() {
-        map.queue.push_front(Pending { seq, at: Instant::now(), kind: PendingKind::Attach { s: r, next: 0 } });
+        map.queue.push_front(Pending { seq, at: Instant::now(), deliver_at: 0.0, kind: PendingKind::Attach { s: r, next: 0 } });
     }
     true
 }
@@ -1334,7 +1427,7 @@ fn attach(
             // `sc` streams in pieces first; the rest of `s` comes after it.
             let piece = map.queue.pop_front();
             if k < kids.len() {
-                map.queue.push_front(Pending { seq, at: Instant::now(), kind: PendingKind::Attach { s, next: k } });
+                map.queue.push_front(Pending { seq, at: Instant::now(), deliver_at: 0.0, kind: PendingKind::Attach { s, next: k } });
             }
             if let Some(piece) = piece {
                 map.queue.push_front(piece);
@@ -1343,7 +1436,7 @@ fn attach(
         }
     }
     if k < kids.len() {
-        map.queue.push_front(Pending { seq, at: Instant::now(), kind: PendingKind::Attach { s, next: k } });
+        map.queue.push_front(Pending { seq, at: Instant::now(), deliver_at: 0.0, kind: PendingKind::Attach { s, next: k } });
     }
 }
 
@@ -2765,5 +2858,104 @@ mod tests {
         assert_eq!(check(&c2), "true|true|false|false|false|true|true|true|false");
         assert!(!map2.s2c.contains_key(&tool));
         assert!(map1.s2c.contains_key(&tool));
+    }
+
+    /// Simulated one-way lag (`--rtt MS`) holds both server→client replication
+    /// and remotes in both directions until `sim_time` reaches `deliver_at`,
+    /// preserving replication-before-remote ordering.
+    #[test]
+    fn simulated_rtt_delays_replication_and_remotes_in_order() {
+        let (s, c, mut map) = pair();
+        // 100 ms RTT = 50 ms one-way lag = 3 frames at 60 Hz.
+        map.set_one_way_lag(0.05);
+        s.lua.load(r#"
+            local rs = game:GetService("ReplicatedStorage")
+            rs:SetAttribute("PingCheck", 42)
+        "#).exec().unwrap();
+        let dummy_remote = RemoteMsg {
+            inst: Ref::none(),
+            kind: crate::runtime::RemoteKind::Event,
+            args: Vec::new(),
+            target: None,
+        };
+
+        // Frame 0: enqueue replication + s2c remote + c2s remote; none arrive yet.
+        sync(&s, &c, &mut map, true);
+        assert!(map.gate_remotes(vec![dummy_remote.clone()]).is_empty());
+        assert!(map.gate_client_remotes(vec![dummy_remote]).is_empty());
+        let before: Option<i64> = c.lua.load(r#"return game:GetService("ReplicatedStorage"):GetAttribute("PingCheck")"#).eval().unwrap();
+        assert_eq!(before, None);
+
+        // Advance 2 frames (33.3 ms < 50 ms): still held.
+        for _ in 0..2 {
+            map.begin_frame(1.0 / 60.0);
+            sync(&s, &c, &mut map, true);
+            assert!(map.gate_remotes(vec![]).is_empty());
+            assert!(map.gate_client_remotes(vec![]).is_empty());
+        }
+        let mid: Option<i64> = c.lua.load(r#"return game:GetService("ReplicatedStorage"):GetAttribute("PingCheck")"#).eval().unwrap();
+        assert_eq!(mid, None);
+
+        // Frame 3 (50.0 ms >= 50 ms): replication lands first, then remotes release.
+        map.begin_frame(1.0 / 60.0);
+        sync(&s, &c, &mut map, true);
+        let after: Option<i64> = c.lua.load(r#"return game:GetService("ReplicatedStorage"):GetAttribute("PingCheck")"#).eval().unwrap();
+        assert_eq!(after, Some(42));
+        assert_eq!(map.gate_remotes(vec![]).len(), 1);
+        assert_eq!(map.gate_client_remotes(vec![]).len(), 1);
+    }
+
+    /// Asymmetric inbound/outbound lag (`set_network_lag(s2c, c2s)`) delays each
+    /// direction independently, and `UnreliableRemoteEvent` obeys `s2c_lag`
+    /// without stalling behind a reliable replication barrier.
+    #[test]
+    fn asymmetric_lag_and_unreliable_remote_bypass_reliable_barrier() {
+        let (s, c, mut map) = pair();
+        // 20 ms server→client (2 frames at 60 Hz), 60 ms client→server (4 frames).
+        map.set_network_lag(0.02, 0.06);
+        assert!((map.one_way_lag() - 0.04).abs() < 1e-9);
+
+        let reliable = RemoteMsg {
+            inst: Ref::none(),
+            target: None,
+            kind: crate::runtime::RemoteKind::Event,
+            args: Vec::new(),
+        };
+        let unreliable = RemoteMsg {
+            inst: Ref::none(),
+            target: None,
+            kind: crate::runtime::RemoteKind::UnreliableEvent,
+            args: Vec::new(),
+        };
+
+        // Enqueue a replication op that will be held (un-drained) plus both remotes.
+        s.lua.load(r#"game:GetService("ReplicatedStorage"):SetAttribute("Barrier", 1)"#).exec().unwrap();
+        let o = ops(&s);
+        map.enqueue(o);
+        assert!(map.gate_remotes(vec![reliable.clone(), unreliable]).is_empty());
+        assert!(map.gate_client_remotes(vec![reliable]).is_empty());
+
+        // Advance 2 frames (33.3 ms >= 20 ms s2c, < 60 ms c2s) WITHOUT draining replication:
+        // - Unreliable remote releases immediately (not blocked by reliable replication queue).
+        // - Reliable s2c remote stays held behind the undrained replication op.
+        // - c2s remote stays held until 60 ms.
+        map.begin_frame(1.0 / 60.0);
+        map.begin_frame(1.0 / 60.0);
+        let released_s2c = map.gate_remotes(vec![]);
+        assert_eq!(released_s2c.len(), 1);
+        assert!(matches!(released_s2c[0].kind, crate::runtime::RemoteKind::UnreliableEvent));
+        assert!(map.gate_client_remotes(vec![]).is_empty());
+
+        // Draining replication now releases the reliable s2c remote; c2s still waits.
+        sync(&s, &c, &mut map, true);
+        let released_reliable = map.gate_remotes(vec![]);
+        assert_eq!(released_reliable.len(), 1);
+        assert!(matches!(released_reliable[0].kind, crate::runtime::RemoteKind::Event));
+        assert!(map.gate_client_remotes(vec![]).is_empty());
+
+        // Advance 2 more frames (66.7 ms >= 60 ms c2s): c2s remote releases.
+        map.begin_frame(1.0 / 60.0);
+        map.begin_frame(1.0 / 60.0);
+        assert_eq!(map.gate_client_remotes(vec![]).len(), 1);
     }
 }
