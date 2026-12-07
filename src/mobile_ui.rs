@@ -594,7 +594,7 @@ fn icon_pill(
         Color32::TRANSPARENT
     };
     ui.painter().rect_filled(r, 8.0, bg);
-    let col = if active { Color32::WHITE } else { tint };
+    let col = if active { theme::text_on(bg) } else { tint };
     rustudio_engine::ti::paint(ui.painter(), r.shrink(size * 0.24), icon, col);
     if ui.input(|i| i.has_touch_screen()) {
         resp
@@ -622,7 +622,7 @@ fn icon_labeled_pill(
         Color32::TRANSPARENT
     };
     ui.painter().rect_filled(r, 8.0, bg);
-    let col = if active { Color32::WHITE } else { tint };
+    let col = if active { theme::text_on(bg) } else { tint };
     let icon_sz = (height * 0.44).clamp(13.0, 20.0);
     let icon_r = Rect::from_center_size(
         Pos2::new(r.center().x, r.min.y + height * 0.34),
@@ -630,7 +630,7 @@ fn icon_labeled_pill(
     );
     rustudio_engine::ti::paint(ui.painter(), icon_r, icon, col);
     let lbl_col = if active {
-        Color32::WHITE
+        theme::text_on(bg)
     } else {
         glass_text(225)
     };
@@ -681,7 +681,7 @@ fn portrait_dock_tab(
             egui::StrokeKind::Inside,
         );
     }
-    let icon_col = if active { Color32::WHITE } else { tint.gamma_multiply(0.92) };
+    let icon_col = if active { theme::text_on(bg) } else { tint.gamma_multiply(0.92) };
     let icon_sz = (height * 0.45).clamp(13.5, 17.5);
     let icon_r = Rect::from_center_size(
         Pos2::new(r.center().x, r.min.y + height * 0.34),
@@ -689,7 +689,7 @@ fn portrait_dock_tab(
     );
     rustudio_engine::ti::paint(p, icon_r, icon, icon_col);
     let lbl_col = if active {
-        Color32::WHITE
+        theme::text_on(bg)
     } else {
         glass_text(185)
     };
@@ -1364,13 +1364,13 @@ impl Editor {
                         p,
                         Rect::from_center_size(draw_up_r.center(), ic_sz),
                         "chevron-up",
-                        if active_y > 0.0 { Color32::WHITE.gamma_multiply(1.0 - hud_hide) } else { glass_text((220.0 * vis_mul) as u8) },
+                        if active_y > 0.0 { theme::text_on(theme::accent()).gamma_multiply(1.0 - hud_hide) } else { glass_text((220.0 * vis_mul) as u8) },
                     );
                     rustudio_engine::ti::paint(
                         p,
                         Rect::from_center_size(draw_dn_r.center(), ic_sz),
                         "chevron-down",
-                        if active_y < 0.0 { Color32::WHITE.gamma_multiply(1.0 - hud_hide) } else { glass_text((220.0 * vis_mul) as u8) },
+                        if active_y < 0.0 { theme::text_on(theme::accent()).gamma_multiply(1.0 - hud_hide) } else { glass_text((220.0 * vis_mul) as u8) },
                     );
                 });
         }
@@ -2368,7 +2368,7 @@ impl Editor {
                     ui.horizontal_centered(|ui| {
                         ui.spacing_mut().item_spacing = Vec2::new(if portrait { 5.0 } else { 6.0 }, 0.0);
                         let stop_btn = egui::Button::new(
-                            RichText::new("■ Stop").size(stop_fs).color(Color32::WHITE).strong(),
+                            RichText::new("■ Stop").size(stop_fs).color(theme::text_on(theme::error())).strong(),
                         )
                         .fill(theme::error())
                         .corner_radius(12.0);
@@ -2605,7 +2605,7 @@ impl Editor {
                                     ui.painter(),
                                     icon_r,
                                     if is_srv { "server" } else { "user" },
-                                    Color32::WHITE,
+                                    if is_srv { theme::text_on(fill) } else { Color32::WHITE },
                                 );
                                 let tip = if is_srv {
                                     "Server view (tap to switch to Client)"
@@ -2640,7 +2640,7 @@ impl Editor {
                                 ui.painter(),
                                 icon_r,
                                 "terminal",
-                                if out_open { Color32::WHITE } else { theme::text() },
+                                if out_open { theme::text_on(fill) } else { theme::text() },
                             );
                             let resp = if ui.input(|i| i.has_touch_screen()) {
                                 resp
@@ -3152,7 +3152,7 @@ impl Editor {
             let w = pill_pad + icon_part + galley.size().x + pill_gap + 9.0 + pill_pad;
             let (r, resp) = ui.allocate_exact_size(Vec2::new(w, btn_h), Sense::click());
             let (bg, fg) = if open {
-                (theme::accent(), Color32::WHITE)
+                (theme::accent(), theme::text_on(theme::accent()))
             } else if resp.hovered() {
                 (glass_ink(34), theme::text())
             } else {
@@ -3212,7 +3212,7 @@ impl Editor {
             let col = if !enabled {
                 theme::text().gamma_multiply(0.35)
             } else if on {
-                Color32::WHITE
+                theme::text_on(fill)
             } else {
                 theme::text()
             };
@@ -3907,7 +3907,7 @@ impl Editor {
                                     ui.set_min_height(play_h);
                                     ui.spacing_mut().item_spacing = Vec2::new(6.0, 0.0);
                                     let play_btn = egui::Button::new(
-                                        RichText::new("▶ Play").size(12.5 * pl.scale.clamp(0.85, 1.25)).color(Color32::WHITE).strong(),
+                                        RichText::new("▶ Play").size(12.5 * pl.scale.clamp(0.85, 1.25)).color(theme::text_on(theme::accent())).strong(),
                                     )
                                     .fill(theme::accent())
                                     .corner_radius(12.0);
@@ -4299,7 +4299,7 @@ impl Editor {
                                                     let btn = egui::Button::new(
                                                         RichText::new(act_short)
                                                             .size(font_sz)
-                                                            .color(if active { Color32::WHITE } else { theme::text() }),
+                                                            .color(if active { theme::text_on(bg) } else { theme::text() }),
                                                     )
                                                     .fill(bg)
                                                     .corner_radius(10.0);
@@ -4328,7 +4328,7 @@ impl Editor {
                                                     } else {
                                                         let fill = if self.game.account.open { theme::accent() } else { theme::panel_alt() };
                                                         ui.painter().circle_filled(r.center(), btn_sz * 0.42, fill);
-                                                        rustudio_engine::ti::paint(ui.painter(), r.shrink(btn_sz * 0.23), "user", Color32::WHITE);
+                                                        rustudio_engine::ti::paint(ui.painter(), r.shrink(btn_sz * 0.23), "user", theme::text_on(fill));
                                                     }
                                                     if bresp.on_hover_text(self.game.account.status_short()).clicked() {
                                                         pending_action = Some(*action);
@@ -4386,7 +4386,7 @@ impl Editor {
                                                 let any_ready = !is_solid
                                                     || ditems.iter().any(|a| self.is_mobile_action_enabled(*a));
                                                 let icon_tint = if open {
-                                                    Color32::WHITE
+                                                    theme::text_on(theme::accent())
                                                 } else if is_solid {
                                                     let purple = Color32::from_rgb(183, 135, 242);
                                                     if any_ready { purple } else { purple.gamma_multiply(0.45) }
@@ -4423,7 +4423,7 @@ impl Editor {
                                                         ui.painter(),
                                                         chev_r,
                                                         "chevron-up",
-                                                        if open { Color32::WHITE } else { theme::text_dim() },
+                                                        if open { theme::text_on(bg) } else { theme::text_dim() },
                                                     );
                                                     let short = if is_solid {
                                                         "Solid"
@@ -4431,7 +4431,7 @@ impl Editor {
                                                         label.split_whitespace().next().unwrap_or(label.as_str())
                                                     };
                                                     let lbl_col = if open {
-                                                        Color32::WHITE
+                                                        theme::text_on(bg)
                                                     } else if any_ready {
                                                         glass_text(225)
                                                     } else {
@@ -4456,7 +4456,7 @@ impl Editor {
                                                             ui.painter(),
                                                             chev_r,
                                                             "chevron-down",
-                                                            if open { Color32::WHITE } else { theme::text_dim() },
+                                                            if open { theme::text_on(bg) } else { theme::text_dim() },
                                                         );
                                                     }
                                                 }
@@ -4899,7 +4899,7 @@ impl Editor {
                         let add_btn = egui::Button::new(
                             RichText::new(if self.mobile_ui.multi_select_add { "+ Add: ON" } else { "+ Add" })
                                 .size(12.0)
-                                .color(Color32::WHITE)
+                                .color(if self.mobile_ui.multi_select_add { theme::text_on(theme::accent()) } else { Color32::WHITE })
                                 .strong(),
                         )
                         .fill(if self.mobile_ui.multi_select_add {
@@ -4913,7 +4913,7 @@ impl Editor {
                             android_bridge::haptic(HapticKind::Tick);
                             self.mobile_ui.multi_select_add = !self.mobile_ui.multi_select_add;
                         }
-                        let done_btn = egui::Button::new(RichText::new("Done").size(12.0).color(Color32::WHITE).strong())
+                        let done_btn = egui::Button::new(RichText::new("Done").size(12.0).color(theme::text_on(theme::success())).strong())
                             .fill(theme::success())
                             .corner_radius(11.0)
                             .min_size(Vec2::new(56.0, btn_h));
@@ -5004,12 +5004,14 @@ impl Editor {
                             ui.painter().rect_filled(r, 8.0, bg);
                             let icon_r = Rect::from_min_size(Pos2::new(r.min.x + 6.0, r.center().y - 9.0), Vec2::splat(18.0));
                             let icon_col = if active {
-                                Color32::WHITE
+                                theme::text_on(bg)
                             } else {
                                 Self::mobile_action_tint(*act, enabled)
                             };
                             rustudio_engine::ti::paint(ui.painter(), icon_r, self.mobile_action_icon(*act), icon_col);
-                            let text_col = if enabled {
+                            let text_col = if active {
+                                theme::text_on(bg)
+                            } else if enabled {
                                 Color32::WHITE
                             } else {
                                 theme::text_dim().gamma_multiply(0.55)
@@ -5124,7 +5126,7 @@ impl Editor {
                                     let btn = egui::Button::new(
                                         RichText::new(self.mobile_action_label(*act))
                                             .size(12.0)
-                                            .color(Color32::WHITE),
+                                            .color(if active && *act != MobileAction::Delete { theme::text_on(fill) } else { Color32::WHITE }),
                                     )
                                     .fill(fill)
                                     .corner_radius(9.0);
@@ -5534,7 +5536,7 @@ impl Editor {
                         ui.spacing_mut().item_spacing = Vec2::new(5.0, 4.0);
                         let chip = |ui: &mut egui::Ui, lbl: &str, fill: Color32| {
                             ui.add(
-                                egui::Button::new(RichText::new(lbl).size(11.5).color(Color32::WHITE).strong())
+                                egui::Button::new(RichText::new(lbl).size(11.5).color(theme::text_on(fill)).strong())
                                     .fill(fill)
                                     .corner_radius(10.0),
                             )
@@ -6114,7 +6116,7 @@ impl Editor {
                                                 )).size(11.0).color(theme::warn()));
                                             }
                                             if ui.add(
-                                                egui::Button::new(RichText::new("Apply Imported Layout").color(Color32::WHITE).strong())
+                                                egui::Button::new(RichText::new("Apply Imported Layout").color(theme::text_on(theme::accent())).strong())
                                                     .fill(theme::accent())
                                                     .corner_radius(8.0),
                                             ).clicked() {
@@ -6533,7 +6535,7 @@ impl Editor {
                                 }
                                 if drawer == MobileDrawer::Plugins {
                                     let manage_btn = egui::Button::new(
-                                        RichText::new("Manage…").size(11.5).color(Color32::WHITE).strong(),
+                                        RichText::new("Manage…").size(11.5).color(theme::text_on(theme::accent())).strong(),
                                     )
                                     .fill(theme::accent())
                                     .corner_radius(8.0);
@@ -6624,7 +6626,7 @@ impl Editor {
                 let btn = egui::Button::new(
                     RichText::new(label)
                         .size(11.5)
-                        .color(if primary { Color32::WHITE } else { theme::text() })
+                        .color(if primary { theme::text_on(theme::accent()) } else { theme::text() })
                         .strong(),
                 )
                 .fill(if primary {
@@ -6724,7 +6726,7 @@ impl Editor {
                     );
                     ui.add_space(8.0);
                     let open_btn = egui::Button::new(
-                        RichText::new("Open Plugin Management").size(12.5).color(Color32::WHITE).strong(),
+                        RichText::new("Open Plugin Management").size(12.5).color(theme::text_on(theme::accent())).strong(),
                     )
                     .fill(theme::accent())
                     .corner_radius(9.0);
@@ -7039,7 +7041,7 @@ impl Editor {
                     .map(|i| format!("← {}", i.name))
                     .unwrap_or_else(|| "← Editor".into());
                 let btn = egui::Button::new(
-                    RichText::new(back_lbl).size(11.5).color(Color32::WHITE).strong(),
+                    RichText::new(back_lbl).size(11.5).color(theme::text_on(theme::accent())).strong(),
                 )
                 .fill(theme::accent())
                 .corner_radius(7.0);
@@ -7928,7 +7930,7 @@ impl Editor {
             );
             p.rect_filled(sw, CornerRadius::same(11), sw_fill);
             let knob_x = sw.min.x + 11.0 + (sw.width() - 22.0) * anim_t.clamp(0.0, 1.0);
-            p.circle_filled(Pos2::new(knob_x, sw.center().y), 8.5, Color32::WHITE);
+            p.circle_filled(Pos2::new(knob_x, sw.center().y), 8.5, theme::text_on(sw_fill));
             clicked
         };
 
@@ -8024,7 +8026,7 @@ impl Editor {
                                     );
                                     let resp = ui.interact(tr, ui.id().with(("mob_menu_tab", idx)), Sense::click());
                                     let dist = (tab_pos_anim - idx as f32).abs().clamp(0.0, 1.0);
-                                    let col = lerp_color(Color32::WHITE, theme::text_dim(), dist);
+                                    let col = lerp_color(theme::text_on(theme::accent()), theme::text_dim(), dist);
                                     ui.painter().text(
                                         tr.center(),
                                         Align2::CENTER_CENTER,
@@ -8202,7 +8204,7 @@ impl Editor {
                                                     RichText::new(lbl)
                                                         .size(11.5)
                                                         .strong()
-                                                        .color(if on { Color32::WHITE } else { theme::text_dim() }),
+                                                        .color(if on { theme::text_on(theme::success()) } else { theme::text_dim() }),
                                                 )
                                                 .fill(if on {
                                                     theme::success()
@@ -8230,7 +8232,7 @@ impl Editor {
                                                     RichText::new(lbl)
                                                         .size(13.0)
                                                         .strong()
-                                                        .color(if sel { Color32::WHITE } else { theme::text() }),
+                                                        .color(if sel { theme::text_on(theme::accent()) } else { theme::text() }),
                                                 )
                                                 .fill(if sel {
                                                     theme::accent()
@@ -8257,7 +8259,7 @@ impl Editor {
                                                     RichText::new(lbl)
                                                         .size(11.5)
                                                         .strong()
-                                                        .color(if on { Color32::WHITE } else { theme::text_dim() }),
+                                                        .color(if on { theme::text_on(theme::success()) } else { theme::text_dim() }),
                                                 )
                                                 .fill(if on { theme::success() } else { glass_ink(16) })
                                                 .corner_radius(CornerRadius::same(10));
@@ -8280,7 +8282,7 @@ impl Editor {
                                                     RichText::new(format!("{deg:.0}°"))
                                                         .size(12.5)
                                                         .strong()
-                                                        .color(if sel { Color32::WHITE } else { theme::text() }),
+                                                        .color(if sel { theme::text_on(theme::accent()) } else { theme::text() }),
                                                 )
                                                 .fill(if sel { theme::accent() } else { glass_ink(11) })
                                                 .corner_radius(CornerRadius::same(8));
@@ -8336,13 +8338,13 @@ impl Editor {
                                         };
                                         ui.painter().rect_filled(cr, CornerRadius::same(9), cfill);
                                         let ic = Rect::from_center_size(Pos2::new(cr.min.x + 18.0, cr.center().y), Vec2::splat(16.0));
-                                        rustudio_engine::ti::paint(ui.painter(), ic, "layout-grid", Color32::WHITE);
+                                        rustudio_engine::ti::paint(ui.painter(), ic, "layout-grid", theme::text_on(cfill));
                                         ui.painter().text(
                                             Pos2::new(cr.min.x + 34.0, cr.center().y),
                                             Align2::LEFT_CENTER,
                                             "Customize UI & Share Layout",
                                             FontId::proportional(13.5),
-                                            Color32::WHITE,
+                                            theme::text_on(cfill),
                                         );
                                         if cresp.clicked() {
                                             enter_custom = true;
@@ -8361,7 +8363,7 @@ impl Editor {
                                                     RichText::new(lbl)
                                                         .size(12.5)
                                                         .strong()
-                                                        .color(if active { Color32::WHITE } else { theme::text() }),
+                                                        .color(if active { theme::text_on(theme::accent()) } else { theme::text() }),
                                                 )
                                                 .fill(if active {
                                                     theme::accent()
@@ -8392,7 +8394,7 @@ impl Editor {
                                                     RichText::new(lbl)
                                                         .size(12.0)
                                                         .strong()
-                                                        .color(if active { Color32::WHITE } else { theme::text() }),
+                                                        .color(if active { theme::text_on(theme::accent()) } else { theme::text() }),
                                                 )
                                                 .fill(if active {
                                                     theme::accent()
@@ -8432,7 +8434,7 @@ impl Editor {
                                                     RichText::new(lbl)
                                                         .size(12.0)
                                                         .strong()
-                                                        .color(if active { Color32::WHITE } else { theme::text() }),
+                                                        .color(if active { theme::text_on(theme::accent()) } else { theme::text() }),
                                                 )
                                                 .fill(if active {
                                                     theme::accent()
